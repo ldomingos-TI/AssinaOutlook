@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico da assinatura</title>
+<style>
+  body{font-family:Segoe UI,Arial,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#222}
+  .t{padding:10px 12px;margin:8px 0;border-radius:6px;border:1px solid #ddd}
+  .ok{background:#e8f6ec;border-color:#9ad3a8}.bad{background:#fdeaea;border-color:#e3a0a0}.wait{background:#f4f4f4}
+  code{background:#eee;padding:1px 5px;border-radius:3px}
+  a.btn{display:inline-block;background:#0b5cad;color:#fff;padding:9px 14px;border-radius:4px;text-decoration:none;margin:8px 0}
+</style>
+</head>
+<body>
+<h2>Diagnóstico da assinatura</h2>
+<p>Endereço desta página: <code id="origin"></code></p>
+<div id="out"></div>
+<p><a class="btn" id="dl" href="/manifest.xml?baixar=1">Baixar manifest.xml (com este endereço)</a></p>
+<p>Instale no Outlook <b>este arquivo baixado aqui</b>, e não o que está na pasta do projeto (ele aponta para localhost).</p>
+<script>
+const out = document.getElementById('out');
+document.getElementById('origin').textContent = location.origin;
+function add(ok, msg){ const d=document.createElement('div'); d.className='t '+(ok?'ok':'bad'); d.textContent=(ok?'✔ ':'✖ ')+msg; out.appendChild(d); }
+const H = {'ngrok-skip-browser-warning':'1'};
+if (['localhost','127.0.0.1'].includes(location.hostname)) {
+  const w=document.createElement('div'); w.className='t bad';
+  w.textContent='⚠ Você abriu esta página por localhost. O servidor tenta usar o domínio do ngrok mesmo assim, mas o ideal é abrir pelo endereço https://...ngrok-free.app.';
+  out.appendChild(w);
+}
+
+(async () => {
+  // 1) assinatura
+  try {
+    const r = await fetch('/api/signature?t='+Date.now(), {headers:H, cache:'no-store'});
+    const d = await r.json();
+    add(!!d.html, d.html ? 'API /api/signature respondeu (assinatura carregada).' : 'API respondeu sem HTML.');
+  } catch(e){ add(false, 'API /api/signature falhou: '+e.message+' (se aparecer a tela do ngrok, clique em Visit Site antes).'); }
+
+  // 2) manifesto
+  try {
+    const r = await fetch('/manifest.xml?t='+Date.now(), {headers:H, cache:'no-store'});
+    const x = await r.text();
+    const isXml = x.trim().startsWith('<?xml') || x.includes('<OfficeApp');
+    add(isXml, isXml ? 'Manifesto é um XML válido.' : 'O manifesto não veio como XML (provável página de aviso do ngrok).');
+    if (isXml) {
+      const base = r.headers.get('X-Manifest-Base') || '';
+      const bad = /localhost|127\.0\.0\.1/.test(base);
+      add(!!base && !bad, 'Domínio gravado no manifesto: ' + (base || '(desconhecido)') + (bad ? ' — o ngrok não foi detectado. Ligue o ngrok (ngrok http 3000) e recarregue.' : ''));
+    }
+  } catch(e){ add(false, 'Manifesto falhou: '+e.message); }
+
+  // 3) páginas do suplemento (sem cabeçalho = como o Outlook as carrega)
+  for (const p of ['/launchevent.html','/taskpane.html','/launchevent.js']) {
+    try {
+      const r = await fetch(p+'?t='+Date.now(), {cache:'no-store'});
+      const t = await r.text();
+      const ngrokPage = /ngrok/i.test(t) && /(visit site|warning)/i.test(t);
+      add(r.ok && !ngrokPage, p + (r.ok && !ngrokPage ? ' abre normal.' : ' está vindo com a tela de aviso do ngrok (o Outlook vai ver isso).'));
+    } catch(e){ add(false, p+' falhou: '+e.message); }
+  }
+})();
+</script>
+</body>
+</html>
